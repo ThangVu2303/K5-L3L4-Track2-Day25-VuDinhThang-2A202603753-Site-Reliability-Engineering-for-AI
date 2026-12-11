@@ -1,0 +1,45 @@
+# OTel Collector: receives OTLP from both services, forwards traces to Jaeger,
+# and derives RED metrics from spans (span metrics connector) for Prometheus.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 1s
+
+connectors:
+  spanmetrics:
+    # Default namespace "traces.span.metrics" -> Prometheus names
+    # traces_span_metrics_calls_total / traces_span_metrics_duration_milliseconds_bucket,
+    # which is what Jaeger's Monitor tab queries.
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [10ms, 25ms, 50ms, 100ms, 250ms, 500ms, 750ms, 1s, 2s, 5s, 10s]
+    dimensions:
+      - name: http.request.method
+      - name: http.response.status_code
+    metrics_flush_interval: 5s
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/jaeger, spanmetrics]
+    metrics/spanmetrics:
+      receivers: [spanmetrics]
+      exporters: [prometheus]

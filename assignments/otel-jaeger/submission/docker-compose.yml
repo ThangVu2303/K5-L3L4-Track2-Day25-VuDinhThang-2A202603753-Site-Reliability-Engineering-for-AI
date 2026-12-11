@@ -1,0 +1,62 @@
+# Observability stack for the AI agent: agent -> tool (HTTP, W3C trace context),
+# both export OTLP to the Collector; Collector -> Jaeger (traces) + Prometheus (span metrics);
+# Jaeger reads Prometheus for the Monitor tab.
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  OTEL_TRACES_SAMPLER: parentbased_traceidratio
+  OTEL_TRACES_SAMPLER_ARG: "1.0"
+  OTEL_SEMCONV_STABILITY_OPT_IN: http
+
+services:
+  agent:
+    build: ./app
+    command: ["uvicorn", "agent:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: ai-agent-service
+      OTEL_RESOURCE_ATTRIBUTES: service.version=1.0.0,deployment.environment.name=dev
+      TOOL_URL: http://weather-tool:8001
+      TOOL_TIMEOUT_S: "1.0"
+    ports:
+      - "8000:8000"
+    depends_on:
+      - weather-tool
+      - otel-collector
+
+  weather-tool:
+    build: ./app
+    command: ["uvicorn", "weather_tool:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: weather-tool-service
+      OTEL_RESOURCE_ATTRIBUTES: service.version=1.0.0,deployment.environment.name=dev
+      TOOL_SLOW_S: "3.0"
+    depends_on:
+      - otel-collector
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.130.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - jaeger
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  jaeger:
+    image: jaegertracing/jaeger:2.8.0
+    command: ["--config=/etc/jaeger/config.yaml"]
+    volumes:
+      - ./jaeger/config.yaml:/etc/jaeger/config.yaml:ro
+    ports:
+      - "16686:16686"
+    depends_on:
+      - prometheus
